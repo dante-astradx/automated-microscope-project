@@ -177,6 +177,17 @@ def start():
                     update_status(f"Imaging barcode {slide['barcode']}. Searching for {desired_fov} FOV's at {slide['smears']}")
                     motor_instance.collect_data_with_search_algorithm(slide["smears"], fovs)
 
+                elif imaging_mode == "Out_Of_Focus_ZStack":
+                    # Out-of-focus stacks at smear centres: 4 start z values per smear, 1 FOV each.
+                    out_of_focus_fovs = [4 for _ in slide["smears"]]
+                    generate_barcode_folders(slide["barcode"], slide["smears"], out_of_focus_fovs, [20], run_date=run_start_date)
+
+                    # Create the manifest json for this barcode run
+                    create_manifest_json(file)
+
+                    update_status(f"Imaging barcode {slide['barcode']}. Out-of-focus z-stacks at {slide['smears']}")
+                    motor_instance.collect_out_of_focus_zstacks(slide["smears"])
+
             update_scoreboard(barcode=None, smear=None, fov=None, status="complete")
             time.sleep(2)
             reset_scoreboard()

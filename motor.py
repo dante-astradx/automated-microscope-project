@@ -773,6 +773,72 @@ class Motor:
         else:
             pass
 
+    def collect_out_of_focus_zstacks(self, smear_list, start_z_list=(100, 200, 400, 500), num_images=21):
+        """Take out-of-focus z-stacks at the centre of each smear at 20x.
+
+        For every smear, one stack is taken per absolute start z in ``start_z_list``.
+        Each stack is ``num_images`` consecutive 1 um z-steps starting at the start z.
+        Each stack gets its own FOV number (1, 2, ...) and folder. There is no focus
+        preset, focus scan, QC, or cleanup. Z is homed after each stack.
+        """
+        self.start_imaging()
+        try:
+            for smear_id in smear_list:
+                self.check_stop()
+                self.set_smear_id(smear_id)
+
+                # get_smear_center returns the slide-1 y. move_y_axis applies
+                # slide_y_offset itself, so pass the un-offset value here.
+                center_x, center_y = self.get_smear_center(smear_id)
+
+                # home_axis("X, Y") turns the carousel to 10x to clear the slide holder,
+                # so select 20x only after X/Y homing and the move to the smear centre.
+                self.home_axis("X, Y")
+                self.move_x_axis(center_x)
+                self.move_y_axis(center_y)
+                self.move_carousel("2")  # 20x: the only objective used in this mode
+                self.check_stop()
+
+                for index, start_z in enumerate(start_z_list):
+                    self.check_stop()
+                    fov_number = index + 1
+                    self.focus_view = fov_number
+                    update_scoreboard(fov=fov_number, status="imaging")
+
+                    self.logger(f"Out-of-focus z-stack {smear_id} FOV {fov_number}: z={start_z} to {start_z + num_images - 1} um")
+
+                    folder_path = self.filename.data_path_generator(self.focus_view, self.obj)
+                    self.zstack_folder_path = folder_path
+                    create_zstack_json(folder_path, self.current_x, self.current_y, self.focus_view, self.obj, self.filename.smear_id)
+
+                    self.home_axis("Z")
+                    for i in range(num_images):
+                        self.check_stop()
+                        z = start_z + i
+                        self.move_z_axis(z)
+                        time.sleep(0.5)
+                        self.logger(f"Taking out-of-focus zstack image at: z = {z} um")
+                        self.capture_image(z)
+
+                    self.home_axis("Z")
+
+                    # Keep the z-stack JSON populated like normal operation.
+                    self.logger(f"Populating zstack JSON from folder {os.path.basename(folder_path)}...")
+                    populate_zstack_json_from_folder(folder_path)
+
+                    self.initiate_transfer_queue(self.focus_view, self.obj)
+
+            self.logger("Out-of-focus z-stack collection finished. All images have been taken and saved to Images folder")
+            self.filename.copy_correction_folders_to_slide_case()
+            mark_slide_done(self.filename.barcode, self.filename.date)
+        finally:
+            self.stop_imaging()
+
+        # Move x-y axis to park position only if slide 2 was imaged (matches collect_data_xy)
+        if self.slide_y_offset == 25:
+            self.move_x_axis(130)
+            self.move_y_axis(15)
+
     def collect_data_with_search_algorithm(self, smear_list, fov_list):
         self.start_imaging()
         for i in range(len(smear_list)):
