@@ -11,6 +11,7 @@ from camera import Camera
 from file_transfer import FileTransfer
 from milestone5_file_transfer import FileTransfer5
 import analysis as a
+import focus_qc as fqc
 from datetime import datetime
 from datetime import date
 from microscope_log import log_output, log_to_file_only, update_status, update_scoreboard
@@ -726,40 +727,41 @@ class Motor:
                 for collect_func, name, arg in stages:
 
                     # --- Temporary focus QC by-pass for testing purposes
-                    self.logger(f"Running {name} collection. Focus QC innactive")
-                    if arg is not None:
-                        collect_func(arg)
-                    else:
-                        collect_func()
+                    #self.logger(f"Running {name} collection. Focus QC innactive")
+                    #if arg is not None:
+                        #collect_func(arg)
+                    #else:
+                        #collect_func()
 
-                    self.initiate_transfer_queue(self.focus_view, self.obj)
+                    #self.initiate_transfer_queue(self.focus_view, self.obj)
+                    # ---
 
-                    #passed_qc = False
+                    passed_qc = False
                     
                     # Try up to 2 times
-                    #for attempt in range(1, 3):
-                        #self.logger(f"Running {name} collection (Attempt {attempt}/2)")
+                    for attempt in range(1, 3):
+                        self.logger(f"Running {name} collection (Attempt {attempt}/2)")
 
                         # Run the collection (with or without argument)
-                        #if arg is not None:
-                        #    collect_func(arg)
-                        #else:
-                        #    collect_func()
+                        if arg is not None:
+                            collect_func(arg)
+                        else:
+                            collect_func()
 
-                        #self.logger("Running QC check on zstack")
-                        #if self.qc_check_focus():
-                        #    self.logger(f"{name} QC Passed.")
-                        #    self.initiate_transfer_queue(self.focus_view, self.obj)
-                        #    passed_qc = True
-                        #    break # Success! Exit the retry loop and go to next stage
-                        #else:
-                        #    self.logger(f"{name} QC Failed on attempt {attempt}.")
-                        #    self.handle_failed_qc()
-                        #    if attempt == 1:
-                        #        self.logger(f"Retrying {name} collection...")
-                        #    else:
-                        #        self.logger(f"{name} failed twice. Moving to next objective/step.")
-                        #        self.initiate_transfer_queue(self.focus_view, self.obj)
+                        self.logger("Running QC check on zstack")
+                        if self.qc_check_focus():
+                            self.logger(f"{name} QC Passed.")
+                            self.initiate_transfer_queue(self.focus_view, self.obj)
+                            passed_qc = True
+                            break # Success! Exit the retry loop and go to next stage
+                        else:
+                            self.logger(f"{name} QC Failed on attempt {attempt}.")
+                            self.handle_failed_qc()
+                            if attempt == 1:
+                                self.logger(f"Retrying {name} collection...")
+                            else:
+                                self.logger(f"{name} failed twice. Moving to next objective/step.")
+                                self.initiate_transfer_queue(self.focus_view, self.obj)
 
         self.logger("Data collection finished. All images have been taken and saved to Images folder")
         self.filename.copy_correction_folders_to_slide_case()
@@ -823,8 +825,8 @@ class Motor:
 
                         # code logic for implementation with the focus check QC
                         #stages = [(self.collect_data_with_10x, "10x", None), (self.collect_data_with_20x_40x, "20x", 2), (self.collect_data_with_20x_40x, "40x", 3)]
-                        stages = [(self.collect_data_with_10x, "20x", 2), (self.collect_data_with_20x_40x, "40x", 3)]
-                        #stages = [(self.collect_data_with_20x_40x, "40x", 3)]
+                        #stages = [(self.collect_data_with_10x, "20x", 2), (self.collect_data_with_20x_40x, "40x", 3)]
+                        stages = [(self.collect_data_with_20x_40x, "20x", 2)]
                         for collect_func, name, arg in stages:
                             passed_qc = False
 
@@ -943,238 +945,6 @@ class Motor:
             mark_slide_done(self.filename.barcode, self.filename.date)
         self.stop_imaging()
 
-    def collect_exposure_series_manual_fov(
-        self, x_pos, y_pos, z_pos, magnification, smear_id, fov_number
-    ):
-        """Capture 100 separate one-frame images at a manually positioned FOV.
-
-        X, Y, and Z are recorded as image metadata; the corresponding stage axes
-        are not moved. The objective carousel is moved to the requested 20x or
-        40x magnification. Images use the standard data filename and folder
-        schema, with ``_image1`` through ``_image100`` appended to each name.
-        """
-        if magnification not in (20, 40):
-            raise ValueError("Exposure-series capture supports 20x and 40x only")
-        if fov_number < 1:
-            raise ValueError("fov_number must be at least 1")
-
-        self.focus_view = fov_number
-        self.current_x = x_pos
-        self.current_y = y_pos
-        self.current_z = z_pos
-        self.set_smear_id(smear_id)
-
-        # Reuse the current folder schema; do not add any magnification folders.
-        generate_barcode_folders(
-            self.filename.barcode,
-            [smear_id],
-            [fov_number],
-            [20],
-            run_date=self.filename.date,
-        )
-        create_manifest_json(self.filename)
-
-        image_filenames = []
-        self.start_imaging()
-        try:
-            carousel_position = "2" if magnification == 20 else "3"
-            self.move_carousel(carousel_position)
-
-            base_filename, file_path = self.filename.data_filename_generator(
-                fov_number, magnification, x_pos, y_pos, z_pos
-            )
-
-            for image_number in range(1, 101):
-                self.check_stop()
-                image_filename = f"{base_filename}_image{image_number}"
-                tif_path = os.path.join(file_path, f"{image_filename}.tif")
-                json_path = os.path.join(file_path, f"{image_filename}.json")
-                previous_stamps = {
-                    path: os.stat(path).st_mtime_ns if os.path.exists(path) else None
-                    for path in (tif_path, json_path)
-                }
-
-                self.logger(
-                    f"Capturing image {image_number}/100 at {magnification}x: "
-                    f"{image_filename}"
-                )
-                self.imager.take_rpi_image(
-                    1,
-                    image_filename,
-                    file_path,
-                    z_height=z_pos,
-                    magnification=magnification,
-                )
-
-                # Camera capture is asynchronous. Wait for this image's TIFF and
-                # metadata JSON before submitting the next capture request.
-                deadline = time.monotonic() + 60
-                while True:
-                    self.check_stop()
-                    current_stamps = {
-                        path: os.stat(path).st_mtime_ns if os.path.exists(path) else None
-                        for path in (tif_path, json_path)
-                    }
-                    if all(
-                        current_stamps[path] is not None
-                        and current_stamps[path] != previous_stamps[path]
-                        for path in (tif_path, json_path)
-                    ):
-                        break
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError(
-                            f"Timed out waiting for camera output for {image_filename}"
-                        )
-                    time.sleep(0.1)
-
-                image_filenames.append(image_filename)
-
-            self.logger("100-image exposure series complete")
-            return image_filenames
-        finally:
-            self.stop_imaging()
-
-    def collect_motion_blur_data(
-        self,
-        x_pos=None,
-        y_pos=None,
-        z_pos=None,
-        magnification=40,
-        smear_id=None,
-        fov_number=1,
-        nframes=1,
-        image_count=100,
-        exposure_time=None,
-    ):
-        """Capture consecutive multi-frame averages for motion-blur analysis.
-
-        The slide barcode must already be set on ``self.filename``. X, Y, and Z
-        are metadata only; omitted coordinates are stored as JSON null and
-        represented as ``NA`` in image filenames. Each saved image accumulates
-        ``nframes`` camera frames using the existing camera behavior. Individual
-        image JSON files are retained and are not consolidated into the z-stack
-        JSON.
-        """
-        if magnification not in (20, 40):
-            raise ValueError("Motion-blur capture supports 20x and 40x only")
-        if not isinstance(smear_id, str) or not smear_id:
-            raise ValueError("smear_id must be provided")
-        if isinstance(fov_number, bool) or not isinstance(fov_number, int) or fov_number < 1:
-            raise ValueError("fov_number must be a positive integer")
-        if isinstance(nframes, bool) or not isinstance(nframes, int) or nframes < 1:
-            raise ValueError("nframes must be a positive integer")
-        if isinstance(image_count, bool) or not isinstance(image_count, int) or image_count < 1:
-            raise ValueError("image_count must be a positive integer")
-        if exposure_time is not None and (
-            isinstance(exposure_time, bool)
-            or not isinstance(exposure_time, int)
-            or exposure_time <= 0
-        ):
-            raise ValueError("exposure_time must be a positive integer in microseconds")
-
-        self.focus_view = fov_number
-        self.current_x = x_pos
-        self.current_y = y_pos
-        self.current_z = z_pos
-        self.set_smear_id(smear_id)
-
-        # Use the current barcode/smear/FOV/objective folder schema unchanged.
-        generate_barcode_folders(
-            self.filename.barcode,
-            [smear_id],
-            [fov_number],
-            [20],
-            run_date=self.filename.date,
-        )
-        create_manifest_json(self.filename)
-
-        zstack_folder_path = self.filename.data_path_generator(fov_number, magnification)
-        create_zstack_json(
-            zstack_folder_path,
-            x_pos,
-            y_pos,
-            fov_number,
-            magnification,
-            smear_id,
-        )
-
-        # Preserve numeric coordinate tokens when supplied, and use NA for
-        # missing coordinates without changing FileTransfer5's naming schema.
-        filename_x = "NA" if x_pos is None else x_pos
-        filename_y = "NA" if y_pos is None else y_pos
-        filename_z = "NA" if z_pos is None else z_pos
-        base_filename, file_path = self.filename.data_filename_generator(
-            fov_number,
-            magnification,
-            filename_x,
-            filename_y,
-            filename_z,
-        )
-
-        image_filenames = []
-        self.start_imaging()
-        try:
-            carousel_position = "2" if magnification == 20 else "3"
-            self.move_carousel(carousel_position)
-
-            # move_carousel/set_objective sets the objective's default exposure;
-            # an explicit experiment exposure must be applied afterward.
-            if exposure_time is not None:
-                self.imager.set_exposure_time(exposure_time)
-
-            for image_number in range(1, image_count + 1):
-                self.check_stop()
-                image_filename = f"{base_filename}_image{image_number}"
-                tif_path = os.path.join(file_path, f"{image_filename}.tif")
-                json_path = os.path.join(file_path, f"{image_filename}.json")
-                previous_stamps = {
-                    path: os.stat(path).st_mtime_ns if os.path.exists(path) else None
-                    for path in (tif_path, json_path)
-                }
-
-                self.logger(
-                    f"Capturing motion-blur image {image_number}/{image_count} "
-                    f"at {magnification}x using {nframes} frame(s): {image_filename}"
-                )
-                self.imager.take_rpi_image(
-                    nframes,
-                    image_filename,
-                    file_path,
-                    z_height=z_pos,
-                    magnification=magnification,
-                )
-
-                # take_rpi_image starts asynchronous accumulation. Wait for this
-                # image to finish writing before starting the next accumulation.
-                deadline = time.monotonic() + 60
-                while True:
-                    self.check_stop()
-                    current_stamps = {
-                        path: os.stat(path).st_mtime_ns if os.path.exists(path) else None
-                        for path in (tif_path, json_path)
-                    }
-                    if all(
-                        current_stamps[path] is not None
-                        and current_stamps[path] != previous_stamps[path]
-                        for path in (tif_path, json_path)
-                    ):
-                        break
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError(
-                            f"Timed out waiting for camera output for {image_filename}"
-                        )
-                    time.sleep(0.1)
-
-                image_filenames.append(image_filename)
-
-            self.logger(
-                f"Motion-blur capture complete: {image_count} images, "
-                f"{nframes} frame(s) per image"
-            )
-            return image_filenames
-        finally:
-            self.stop_imaging()
-
     def handle_failed_qc(self):
         self.logger(f"Zstack failed QC at path: {self.zstack_folder_path}")
 
@@ -1212,23 +982,54 @@ class Motor:
     def qc_check_focus(self):
         self.logger(f"Running QC check on path: {self.zstack_folder_path}")
 
+        # Paths to the different json files
+        manifest_json_path = os.path.join(c.PI_IMAGE_DIR, self.filename.slide_case_folder, "manifest.json")
+        zstack_json_name = f"{os.path.basename(self.zstack_folder_path)}.json"
+        zstack_json_path = os.path.join(self.zstack_folder_path, zstack_json_name)
+
+        # The focus QC is only trained for 20x at this time. If the zstack is 10x or 40x the stack won't be processed
+        if self.obj != 20:
+            self.logger(f"The zstack was taken with the {self.obj}x objective. Only 20x zstacks can be QC'd for focus")
+            self.logger("The zstack will have 'null' in the manifest 'focus_qc_result' field")
+
+            # QC result null, update the zstack JSON file with the null QC result
+            update_qc_result = "null"
+            update_zstack_qc_result(zstack_json_path, update_qc_result, None, None, None, None, None)
+
+            # The QC will be treated as passing. Append the zstack metadata to the manifest.json file
+            self.logger(f"Appending zstack metadata from {zstack_json_path} to manifest.json")
+            append_zstack_metadata_to_manifest(manifest_json_path, zstack_json_path)
+
+            # Return true so that the 10x or 40x zstack is treated as if it passed the QC. 
+            return True
+
+        # We only want to process a zstack if it has exactly 21 images in the stack
+        tif_count = len(list(self.zstack_folder_path.glob("*.tif")))
+        self.logger(f"{tif_count} tif files found in {self.zstack_folder_path}")
+        if tif_count != 21:
+            self.logger(f"The zstack can't be QC'd for focus: {tif_count} tif files is not allowed")
+
+            # QC result failed, update the zstack JSON file with the failed QC result
+            update_qc_result = "Failed"
+            update_zstack_qc_result(zstack_json_path, update_qc_result, None, None, None, None, None)
+
+            # Return false so that the zstack is recognized as failing QC
+            return False
+
+        # At this point the zstack is confirmed as being a 20x stack and having 21 tif files in the zstack folder
+        # Image processing and focus analysis steps:
         background_filename, background_file_path = self.filename.background_filename_generator(self.obj)
         darkfield_filename, darkfield_file_path = self.filename.darkfield_filename_generator(self.obj)
 
         dark_path = f"{darkfield_file_path}/{darkfield_filename}.tif"
         back_path = f"{background_file_path}/{background_filename}.tif"
 
-        result = a.check_focus(self.zstack_folder_path, self.current_x, self.current_y, dark_path, back_path)
-
-        # Paths to the different json files
-        manifest_json_path = os.path.join(c.PI_IMAGE_DIR, self.filename.slide_case_folder, "manifest.json")
-        zstack_json_name = f"{os.path.basename(self.zstack_folder_path)}.json"
-        zstack_json_path = os.path.join(self.zstack_folder_path, zstack_json_name)
+        result, threshold_score, laplacian_max, tenengrad_max, peak_prominence_score, roi_z_spread_um = fqc.check_focus_qc(self.zstack_folder_path, dark_path, back_path, logger=self.logger)
 
         # Add the QC result to the zstack JSON file. Passed or Failed
         if result:
             update_qc_result = "Passed"
-            update_zstack_qc_result(zstack_json_path, update_qc_result)
+            update_zstack_qc_result(zstack_json_path, update_qc_result, threshold_score, laplacian_max, tenengrad_max, peak_prominence_score, roi_z_spread_um)
 
             # If the QC check passes, append the zstack metadata to the manifest.json file
             self.logger(f"Appending zstack metadata from {zstack_json_path} to manifest.json")
@@ -1236,7 +1037,7 @@ class Motor:
         else:
             # QC result failed, update the zstack JSON file with the failed QC result
             update_qc_result = "Failed"
-            update_zstack_qc_result(zstack_json_path, update_qc_result)
+            update_zstack_qc_result(zstack_json_path, update_qc_result, threshold_score, laplacian_max, tenengrad_max, peak_prominence_score, roi_z_spread_um)
 
         return result
 
@@ -1362,7 +1163,6 @@ if __name__ == "__main__":
     file.set_barcode("IDWEUM")
     motor = Motor(filename = file)
     #motor.collect_data_manual_fov(126, 15, [20, 40], "SM1", 1, transfer=False)
-    #motor.collect_exposure_series_manual_fov(131, 13, 300, 40, "SM2", 1)
 
     # --- Exposure Time Pre-set Test ---
     #motor.home_carousel()

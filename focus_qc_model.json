@@ -1,0 +1,42 @@
+{
+  "best_params": {
+    "svc__C": 10.0
+  },
+  "cv_average_precision": 0.997705806766656,
+  "decision_rule": "score >= threshold -> passed (in focus); score < threshold -> failed (out of focus)",
+  "intercept": 0.22594834068214195,
+  "metrics": [
+    "tenengrad_max",
+    "laplacian_max",
+    "scores.peak",
+    "roi_z_spread_um"
+  ],
+  "positive_label": "passed",
+  "scaler_mean": {
+    "laplacian_max": 0.04596502164948222,
+    "roi_z_spread_um": 0.5494910690497374,
+    "scores.peak": 0.25808542501083637,
+    "tenengrad_max": 0.12134843207790742
+  },
+  "scaler_scale": {
+    "laplacian_max": 0.10883287737958995,
+    "roi_z_spread_um": 0.6894672459191373,
+    "scores.peak": 0.28044560196384183,
+    "tenengrad_max": 0.12032168861146218
+  },
+  "seed": 42,
+  "target_sensitivity": 0.85,
+  "threshold": 1.312089929559903,
+  "transforms": {
+    "laplacian_max": "log1p",
+    "roi_z_spread_um": "log1p",
+    "scores.peak": "none",
+    "tenengrad_max": "log1p"
+  },
+  "weights": {
+    "laplacian_max": -13.995010041705306,
+    "roi_z_spread_um": 0.09299700717045911,
+    "scores.peak": 0.1964219265175835,
+    "tenengrad_max": 6.82160576093392
+  }
+}

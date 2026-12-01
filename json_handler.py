@@ -246,12 +246,20 @@ def append_image_data_to_zstack_json(zstack_json_path, image_json_path):
     except json.JSONDecodeError as e:
         print(f"Error: Invalid JSON - {e}")
 
-def update_zstack_qc_result(zstack_json_path, qc_result):
+def update_zstack_qc_result(zstack_json_path, qc_result, threshold_score, laplacian_max, tenengrad_max, peak_prominence_score, roi_z_spread_um):
+    qc_metrics = {
+        "focus_qc_score": threshold_score,
+        "laplacian_max": laplacian_max,
+        "tenengrad_max": tenengrad_max,
+        "peak_prominence": peak_prominence_score,
+        "roi_z_spread": roi_z_spread_um,
+    }
     try:
         with open(zstack_json_path, 'r') as f:
             zstack_data = json.load(f)
 
         zstack_data["focus_qc_result"] = qc_result
+        zstack_data["focus_qc_metrics"] = qc_metrics
 
         with open(zstack_json_path, 'w') as f:
             json.dump(zstack_data, f, indent=2)
