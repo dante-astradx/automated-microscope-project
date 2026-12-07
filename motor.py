@@ -1,5 +1,6 @@
 import requests
 import json
+import glob
 import time
 import random
 import os
@@ -735,8 +736,6 @@ class Motor:
 
                     #self.initiate_transfer_queue(self.focus_view, self.obj)
                     # ---
-
-                    passed_qc = False
                     
                     # Try up to 2 times
                     for attempt in range(1, 3):
@@ -752,7 +751,6 @@ class Motor:
                         if self.qc_check_focus():
                             self.logger(f"{name} QC Passed.")
                             self.initiate_transfer_queue(self.focus_view, self.obj)
-                            passed_qc = True
                             break # Success! Exit the retry loop and go to next stage
                         else:
                             self.logger(f"{name} QC Failed on attempt {attempt}.")
@@ -1004,7 +1002,7 @@ class Motor:
             return True
 
         # We only want to process a zstack if it has exactly 21 images in the stack
-        tif_count = len(list(self.zstack_folder_path.glob("*.tif")))
+        tif_count = len(glob.glob(os.path.join(str(self.zstack_folder_path), "*.tif")))
         self.logger(f"{tif_count} tif files found in {self.zstack_folder_path}")
         if tif_count != 21:
             self.logger(f"The zstack can't be QC'd for focus: {tif_count} tif files is not allowed")

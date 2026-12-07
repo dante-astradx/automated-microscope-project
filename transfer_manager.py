@@ -55,7 +55,7 @@ class TransferWorker(threading.Thread):
                     folder_path = os.path.join(c.PI_IMAGE_DIR, final_folder_name)   
 
                     log_output(f"TransferWorker: starting final upload for {barcode} to {c.REMOTE_RSYNC_PATH}")
-                    success = file_transfer.upload_to_network(folder_path, c.REMOTE_RSYNC_PATH, delete_files=True, sentinel=True)
+                    success = file_transfer.upload_to_network(folder_path, c.REMOTE_RSYNC_PATH, delete_files=True, sentinel=c.SENTINEL)
                     if success:
                         _done_slides.discard(barcode)  # Remove from done set after successful final upload
                         log_output(f"TransferWorker: final upload successful for {barcode}")

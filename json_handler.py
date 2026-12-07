@@ -312,7 +312,7 @@ def append_correction_metadata_to_manifest(correction_type, manifest_json_path, 
         print(f"Error: Invalid JSON - {e}")
 
 def get_strain_and_organism_from_barcode(barcode):
-    csv_url = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQ-18yNc7T6yJ79Gg8bbdWbB53foW-MTEX78LxqIHkHyF5xVFW_b1yPWI5K-vfrsDtZIp8NOsDTUxfh/pub?gid=1047144833&single=true&output=csv"
+    csv_url = c.CSV_URL
     response = requests.get(csv_url)
     response.raise_for_status()
     rows = list(csv.reader(response.text.splitlines()))
