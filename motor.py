@@ -59,10 +59,6 @@ class Motor:
         self.y_offset = c.MICROSCOPE_Y_OFFSET_AT_PRINTER_HOME
         self.z_offset = c.MICROSCOPE_Z_OFFSET_AT_PRINTER_HOME
 
-        # Z Axis focus step size
-        self.z_inc = c.INC
-        self.z_num = c.NUM
-
         # Distance movement in MM to complete MOTOR_ROT_X,Y,Z in config.py
         self.rot_distance_x = c.ROT_DISTANCE_X
         self.rot_distance_y = c.ROT_DISTANCE_Y
@@ -82,28 +78,10 @@ class Motor:
         self.z_focus_nframes = c.Z_FOCUS_NFRAMES
         self.nframes = c.NFRAMES
 
-        # Slide x-y range
-        self.start_x = 115
-        self.end_x = 145
-        self.start_y = 10
-        self.end_y = 20
-
-        self.sm1_x_min = c.SM1_X_MIN
-        self.sm1_x_max = c.SM1_X_MAX
-        self.sm2_x_min = c.SM2_X_MIN
-        self.sm2_x_max = c.SM2_X_MAX
-        self.sm3_x_min = c.SM3_X_MIN
-        self.sm3_x_max = c.SM3_X_MAX
-
-        #self.y_min = c.Y_MIN
-        #self.y_max = c.Y_MAX
         self.y_range_allowed = c.Y_RANGE_ALLOWED
 
         self.smear_x_min = None
         self.smear_x_max = None
-
-        # Image directory path
-        self.pi_image_dir = c.PI_IMAGE_DIR
 
         # Current x - y position
         self.current_x = None
@@ -298,18 +276,6 @@ class Motor:
 
     # Function to set smear id and boundary
     def set_smear_id(self, smear_id):
-        if smear_id == "SM1":
-            self.smear_x_min = self.sm1_x_min
-            self.smear_x_max = self.sm1_x_max
-        elif smear_id == "SM2":
-            self.smear_x_min = self.sm2_x_min
-            self.smear_x_max = self.sm2_x_max
-        elif smear_id == "SM3":
-            self.smear_x_min = self.sm3_x_min
-            self.smear_x_max = self.sm3_x_max
-        else:
-            self.logger(f"{smear_id} is not a valid smear ID")
-
         self.logger(f"Smear ID set to {smear_id}")
         self.filename.set_smear_id(smear_id)
         update_scoreboard(smear=smear_id, fov=None, status="imaging")
@@ -504,26 +470,6 @@ class Motor:
 
         return super_fine_z_focus, super_fine_max_score, final_focus_scores
 
-    def go_to_random_position(self):
-        random_x_pos = random.randint(self.start_x, self.end_x)
-        random_y_pos = random.randint(self.start_y, self.end_y)
-
-        self.logger(f"Moving to random position {random_x_pos}, {random_y_pos} to check for bacteria")
-        self.move_x_axis(random_x_pos)
-        self.move_y_axis(random_y_pos)
-
-        return random_x_pos, random_y_pos
-
-    def go_to_random_position_milestone5(self):
-        random_x_pos = random.randint(self.smear_x_min, self.smear_x_max)
-        random_y_pos = random.randint(self.y_min, self.y_max)
-
-        self.logger(f"Moving to random position {random_x_pos}, {random_y_pos} to check for bacteria")
-        self.move_x_axis(random_x_pos)
-        self.move_y_axis(random_y_pos)
-
-        return random_x_pos, random_y_pos
-
     def take_background_image(self):
         self.home_axis("X")
         self.move_x_axis(120)
@@ -696,6 +642,32 @@ class Motor:
         self.logger(f"10x: {self.focus_preset_10x}, 20x: {self.focus_preset_20x}, 40x: {self.focus_preset_40x}")
         return self.focus_preset_10x, self.focus_preset_20x, self.focus_preset_40x
 
+    def imaging_stages(self):
+        """Build the (collect_func, name, arg) stages for every objective in config.OBJ_LIST.
+
+        Change c.OBJ_LIST in config.py to choose which objectives are imaged.
+        Raises ValueError for an unsupported or empty list, before any stage runs.
+        """
+        # Map each supported objective to (collect function, name, carousel arg).
+        # arg is passed to collect_data_with_20x_40x; the 10x stage takes no argument.
+        stage_table = {
+            10: (self.collect_data_with_10x, "10x", None),
+            20: (self.collect_data_with_20x_40x, "20x", 2),
+            40: (self.collect_data_with_20x_40x, "40x", 3),
+        }
+
+        stages = []
+        for obj in c.OBJ_LIST:
+            if obj not in stage_table:
+                raise ValueError(
+                    f"Unsupported objective {obj!r} in OBJ_LIST. Supported: {sorted(stage_table)}"
+                )
+            stages.append(stage_table[obj])
+
+        if not stages:
+            raise ValueError("OBJ_LIST is empty. Add at least one objective (10, 20, or 40).")
+        return stages
+
     def collect_data_xy(self, smear_list, xy_coords):
         self.start_imaging()
 
@@ -721,10 +693,8 @@ class Motor:
                 self.move_y_axis(y_pos)
                 self.check_stop()
 
-                # code logic for implementation with the focus check QC
-                #stages = [(self.collect_data_with_10x, "10x", None), (self.collect_data_with_20x_40x, "20x", 2), (self.collect_data_with_20x_40x, "40x", 3)]
-                #stages = [(self.collect_data_with_20x_40x, "20x", 2), (self.collect_data_with_20x_40x, "40x", 3)]
-                stages = [(self.collect_data_with_20x_40x, "20x", 2)]
+                # Objectives come from config.OBJ_LIST (see imaging_stages)
+                stages = self.imaging_stages()
                 for collect_func, name, arg in stages:
 
                     # --- Temporary focus QC by-pass for testing purposes
@@ -1194,6 +1164,6 @@ if __name__ == "__main__":
     #motor.move_x_axis(c.SLIDE_1_SM3_CENTER_X)
     #motor.move_y_axis(c.SLIDE_1_CENTER_Y)
     motor.move_x_axis(136)
-    motor.move_y_axis(12.5)
+    motor.move_y_axis(13)
     #motor.move_z_axis(200)
     #motor.move_carousel("3")
