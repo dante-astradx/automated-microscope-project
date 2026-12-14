@@ -291,6 +291,32 @@ def append_zstack_metadata_to_manifest(manifest_json_path, zstack_json_path):
     except json.JSONDecodeError as e:
         print(f"Error: Invalid JSON - {e}")
 
+def append_error_status_to_manifest(manifest_json_path, error_status):
+    # Raises on failure so the caller can log it; this key is only written on error runs.
+    with open(manifest_json_path, "r") as f:
+        manifest_data = json.load(f)
+
+    manifest_data["error_status"] = error_status
+
+    with open(manifest_json_path, "w") as f:
+        json.dump(manifest_data, f, indent=2)
+
+def consolidate_zstack_into_manifest(manifest_json_path, zstack_folder):
+    """Fold an interrupted z-stack's image JSONs into its z-stack JSON, then list it
+    in the manifest once. Does nothing if the folder or its z-stack JSON is missing."""
+    if not zstack_folder or not os.path.isdir(zstack_folder):
+        return
+    zstack_name = os.path.basename(zstack_folder)
+    zstack_json_path = os.path.join(zstack_folder, f"{zstack_name}.json")
+    if not os.path.exists(zstack_json_path):
+        return
+
+    populate_zstack_json_from_folder(zstack_folder)
+    with open(manifest_json_path, "r") as f:
+        listed = [entry.get("zstack_name") for entry in json.load(f).get("zstack_list", [])]
+    if zstack_name not in listed:
+        append_zstack_metadata_to_manifest(manifest_json_path, zstack_json_path)
+
 def append_correction_metadata_to_manifest(correction_type, manifest_json_path, correction_json_path):
     try:
         with open(manifest_json_path, "r") as f:

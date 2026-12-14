@@ -35,6 +35,7 @@ import math
 from pathlib import Path
 from transfer_manager import enqueue_folder, mark_slide_done
 from folder_generator import generate_barcode_folders
+import slide_finalization
 
 class Motor:
     def __init__(self, filename, logger=print):
@@ -70,6 +71,9 @@ class Motor:
         # Accepting instance of FileTransfer
         self.filename = filename
         self.zstack_folder_path = None
+
+        # Stage currently running; recorded in error_status
+        self.current_stage = None
 
         # Accepting logger function
         self.logger = logger
@@ -668,9 +672,60 @@ class Motor:
             raise ValueError("OBJ_LIST is empty. Add at least one objective (10, 20, or 40).")
         return stages
 
+    # --- Slide finish ---------------------------------------------------------
+    # File and manifest work lives in slide_finalization.finalize_slide. Motor only
+    # does the hardware steps here: light off, and parking the stage after a clean
+    # slide 2.
+
+    def _slide_case_path(self):
+        return os.path.join(c.PI_IMAGE_DIR, self.filename.slide_case_folder)
+
+    def _hardware_step(self, label, func, *args):
+        try:
+            func(*args)
+        except Exception as step_error:
+            self.logger(f"Finish step '{label}' failed: {step_error}")
+
+    def _finish_slide(self, error=None):
+        if not self.filename.slide_case_folder or not os.path.isdir(self._slide_case_path()):
+            self.logger("No slide case folder exists yet; skipping finalization.")
+        else:
+            error_context = {
+                "barcode": self.filename.barcode,
+                "smear": self.filename.smear_id,
+                "fov": self.focus_view,
+                "z": self.current_z,
+                "objective": self.obj,
+                "stage": self.current_stage,
+            }
+            slide_finalization.finalize_slide(
+                file_transfer=self.filename,
+                barcode=self.filename.barcode,
+                run_date=self.filename.date,
+                slide_case_path=self._slide_case_path(),
+                zstack_folder=self.zstack_folder_path,
+                error=error,
+                error_context=error_context,
+                logger=self.logger,
+            )
+
+        self._hardware_step("light off", self.stop_imaging)
+        # Park only after a clean slide 2. A fault may leave the stage in an unsafe state.
+        if error is None and self.slide_y_offset == 25:
+            self._hardware_step("park x", self.move_x_axis, 130)
+            self._hardware_step("park y", self.move_y_axis, 15)
+
     def collect_data_xy(self, smear_list, xy_coords):
         self.start_imaging()
+        try:
+            self._collect_data_xy_fovs(smear_list, xy_coords)
+        except Exception as error:
+            self._finish_slide(error=error)
+            raise
+        self._finish_slide()
 
+    def _collect_data_xy_fovs(self, smear_list, xy_coords):
+        self.current_stage = "collect_data_xy"
         for i in range(len(smear_list)):
             smear_id = smear_list[i]
             self.set_smear_id(smear_id)
@@ -731,20 +786,17 @@ class Motor:
                                 self.logger(f"{name} failed twice. Moving to next objective/step.")
                                 self.initiate_transfer_queue(self.focus_view, self.obj)
 
-        self.logger("Data collection finished. All images have been taken and saved to Images folder")
-        self.filename.copy_correction_folders_to_slide_case()
-        mark_slide_done(self.filename.barcode, self.filename.date)
-        self.stop_imaging()
-
-        # move x-y axis to position that allows for easier removal of slides only if 2nd slide was imaged
-        if self.slide_y_offset == 25: # this is how we determine if 2nd slide was being imaged
-            self.move_x_axis(130)
-            self.move_y_axis(15)
-        else:
-            pass
-
     def collect_data_with_search_algorithm(self, smear_list, fov_list):
         self.start_imaging()
+        try:
+            self._collect_search_fovs(smear_list, fov_list)
+        except Exception as error:
+            self._finish_slide(error=error)
+            raise
+        self._finish_slide()
+
+    def _collect_search_fovs(self, smear_list, fov_list):
+        self.current_stage = "collect_data_with_search_algorithm"
         for i in range(len(smear_list)):
             smear_id = smear_list[i]
             self.set_smear_id(smear_id)
@@ -834,18 +886,6 @@ class Motor:
                 self.logger(f"ATTENTION: Exhausted all {len(search_coords)} positions "
                             f"but only found {self.focus_view}/{fov_target} good FOVs "
                             f"for smear {smear_id}.")
-
-        self.logger("Data collection finished. All images have been taken and saved to Images folder")
-        self.filename.copy_correction_folders_to_slide_case()
-        mark_slide_done(self.filename.barcode, self.filename.date)
-        self.stop_imaging()
-
-        # move x-y axis to position that allows for easier removal of slides only if 2nd slide was imaged
-        if self.slide_y_offset == 25: # this is how we determine if 2nd slide was imaged
-            self.move_x_axis(130)
-            self.move_y_axis(15)
-        else:
-            pass
 
     def collect_data_manual_fov(self, x_pos, y_pos, objectives, smear_id, fov_target, transfer=False):
         """Image a single FOV at the supplied (x, y) without moving X/Y motors.
